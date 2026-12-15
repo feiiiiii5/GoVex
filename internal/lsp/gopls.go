@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -323,8 +324,13 @@ func (c *goplsClient) sendRaw(v any) {
 func (c *goplsClient) SyncShadow(goxPath, goxURI, goxText string) (string, shadowDoc, error) {
 	doc := buildShadowGo(goxText)
 	pkgDir := sanitizePkgName(doc.Module)
-	base := strings.ToLower(strings.TrimSuffix(filepath.Base(goxPath), ".gox"))
-	shadowPath := filepath.Join(c.workDir, "lsp_shadow", pkgDir, base+"_shadow.go")
+	sourcePath, err := filepath.Rel(filepath.Dir(c.workDir), goxPath)
+	if err != nil {
+		sourcePath = filepath.Clean(goxPath)
+	}
+	key := sha256.Sum256([]byte(filepath.ToSlash(sourcePath)))
+	// Keep older basename-based shadows out of the new Go packages.
+	shadowPath := filepath.Join(c.workDir, "lsp_shadow_v2", pkgDir, fmt.Sprintf("shadow_%x.go", key))
 	shadowURI := pathToFileURI(shadowPath)
 
 	c.shadowsMu.Lock()
