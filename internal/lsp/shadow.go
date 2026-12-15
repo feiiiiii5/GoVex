@@ -101,7 +101,7 @@ func buildShadowGo(goxText string) shadowDoc {
 			}
 			continue
 		}
-		if idx := strings.Index(line, "@style("); idx != -1 {
+		if idx := indexCodeDirective(line, "@style("); idx != -1 {
 			styleParenDepth = countParenDelta(line[idx:])
 			out[i] = "// @style"
 			if styleParenDepth > 0 {
@@ -313,12 +313,12 @@ func buildShadowGo(goxText string) shadowDoc {
 		}
 
 		// 11. Replace `@js[T](...)` and `@js(...)` on Go lines so `gopls` parses valid Go
-		if idx := strings.Index(line, "@js"); idx != -1 {
+		if idx := indexCodeDirective(line, "@js(", "@js["); idx != -1 {
 			if delta := countParenDelta(line[idx:]); delta > 0 {
 				inJSBlock = true
 				jsParenDepth = delta
 			}
-			out[i] = sanitizeJSOnGoLine(line)
+			out[i] = line[:idx] + sanitizeJSOnGoLine(line[idx:])
 			continue
 		}
 
@@ -458,6 +458,46 @@ func skipStringLiteral(s string, i int) int {
 	return i + 1
 }
 
+// indexCodeDirective finds the first directive outside same-line Go literals and comments.
+func indexCodeDirective(line string, markers ...string) int {
+	if !strings.ContainsRune(line, '@') {
+		return -1
+	}
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '"', '\'', '`':
+			next := skipStringLiteral(line, i)
+			if next == i+1 {
+				return -1
+			}
+			i = next
+		case '/':
+			switch {
+			case strings.HasPrefix(line[i:], "//"):
+				return -1
+			case strings.HasPrefix(line[i:], "/*"):
+				end := strings.Index(line[i+2:], "*/")
+				if end == -1 {
+					return -1
+				}
+				i += end + 4
+			default:
+				i++
+			}
+		case '@':
+			for _, marker := range markers {
+				if strings.HasPrefix(line[i:], marker) {
+					return i
+				}
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
 // extractGoExprStatements pulls Go expressions inside `{...}` on an HTML line
 // (skipping `@js(...)`, arrow functions `=>`, and ternary `? :`), padding with spaces
 // so each expression begins at its exact original column index for `gopls` hover & go-to-def.
@@ -491,7 +531,7 @@ func extractGoExprStatements(line string) string {
 			i = j - 1
 		}
 
-		if strings.Contains(rawExpr, "@js") {
+		if indexCodeDirective(rawExpr, "@js(", "@js[") != -1 {
 			continue
 		}
 		if arrowIdx := strings.Index(rawExpr, "=>"); arrowIdx != -1 {

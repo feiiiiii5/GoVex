@@ -195,3 +195,36 @@ export component Board() {
 		t.Fatalf("expected `add` completion inside <form onSubmit={ad}> after @go block, got %+v", jsxItems)
 	}
 }
+
+func TestBuildShadowGoPreservesDirectiveLookalikes(t *testing.T) {
+	input := []string{
+		"mod App",
+		`var styleExample = "@style("`,
+		`var following = 1`,
+		`var jsExample = "@js(console.log(1))"`,
+		"var rawExample = `@js[bool](true)`",
+		`// @style(no-op)`,
+		`var commented = /* @style( */ 2`,
+		`var mixed = pair("@js[bool](true)", @js[int](1))`,
+		`@style(.example { color: red })`,
+	}
+	got := strings.Split(buildShadowGo(strings.Join(input, "\n")).Code, "\n")
+	for i := 1; i <= 6; i++ {
+		if got[i] != input[i] {
+			t.Errorf("line %d changed: got %q, want %q", i+1, got[i], input[i])
+		}
+	}
+	if want := `var mixed = pair("@js[bool](true)", (*new(int)))`; got[7] != want {
+		t.Errorf("mixed line = %q, want %q", got[7], want)
+	}
+	if got[8] != "// @style" {
+		t.Errorf("real style directive was not removed: %q", got[8])
+	}
+}
+
+func TestExtractGoExprStatementsKeepsJavaScriptLookalikeInString(t *testing.T) {
+	got := extractGoExprStatements(`<p>{fmt.Sprintf("@js(print())")}</p>`)
+	if want := `_ = fmt.Sprintf("@js(print())")`; !strings.Contains(got, want) {
+		t.Fatalf("shadow expression = %q, want it to contain %q", got, want)
+	}
+}
