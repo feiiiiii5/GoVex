@@ -504,6 +504,7 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 		path    string
 		modFile *modfile.ModFile
 		isApp   bool
+		parsed  *parser.File // available when this file was just parsed for its exports
 	}
 
 	var queue []queueItem
@@ -517,29 +518,29 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 	fileExportsCache := make(map[string][]string) // file -> exported component/route names (nil = none)
 	var out []externalGoxFile
 
-	enqueueFile := func(filePath string, mf *modfile.ModFile) {
+	enqueueFile := func(filePath string, mf *modfile.ModFile, parsed *parser.File) {
 		clean := filepath.Clean(filePath)
 		if visitedFiles[clean] {
 			return
 		}
 		visitedFiles[clean] = true
 		out = append(out, externalGoxFile{path: clean, modFile: mf})
-		queue = append(queue, queueItem{path: clean, modFile: mf})
+		queue = append(queue, queueItem{path: clean, modFile: mf, parsed: parsed})
 	}
 
-	getFileExports := func(filePath string) []string {
+	getFileExports := func(filePath string) ([]string, *parser.File) {
 		if exports, ok := fileExportsCache[filePath]; ok {
-			return exports
+			return exports, nil
 		}
 		raw, err := os.ReadFile(filePath)
 		if err != nil {
 			fileExportsCache[filePath] = nil
-			return nil
+			return nil, nil
 		}
 		astFile, err := parser.Parse(string(raw))
 		if err != nil {
 			fileExportsCache[filePath] = nil
-			return nil
+			return nil, nil
 		}
 		var exports []string
 		for _, comp := range astFile.Components {
@@ -553,7 +554,7 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 			}
 		}
 		fileExportsCache[filePath] = exports
-		return exports
+		return exports, astFile
 	}
 
 	enqueueTarget := func(targetPath string, mf *modfile.ModFile, wantedSymbols map[string]bool) {
@@ -591,19 +592,19 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 				continue
 			}
 			if len(wantedSymbols) == 0 {
-				enqueueFile(f, mf)
+				enqueueFile(f, mf, nil)
 				continue
 			}
-			exports := getFileExports(f)
+			exports, parsed := getFileExports(f)
 			// Always keep helper files that declare no exported components/routes;
 			// otherwise enqueue only if at least one exported symbol is requested.
 			if len(exports) == 0 {
-				enqueueFile(f, mf)
+				enqueueFile(f, mf, parsed)
 				continue
 			}
 			for _, sym := range exports {
 				if wantedSymbols[sym] {
-					enqueueFile(f, mf)
+					enqueueFile(f, mf, parsed)
 					break
 				}
 			}
@@ -612,15 +613,19 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 
 	for len(queue) > 0 {
 		cur := queue[0]
+		queue[0].parsed = nil // release the AST as soon as this file has been walked
 		queue = queue[1:]
 
-		raw, err := os.ReadFile(cur.path)
-		if err != nil {
-			continue
-		}
-		astFile, err := parser.Parse(string(raw))
-		if err != nil {
-			continue
+		astFile := cur.parsed
+		if astFile == nil {
+			raw, err := os.ReadFile(cur.path)
+			if err != nil {
+				continue
+			}
+			astFile, err = parser.Parse(string(raw))
+			if err != nil {
+				continue
+			}
 		}
 
 		isEntry := cur.modFile.IsPackage() && filepath.Clean(cur.path) == filepath.Clean(cur.modFile.EntryPath())
@@ -642,7 +647,7 @@ func collectReachableExternalFiles(appFiles []string, rootMF *modfile.ModFile) [
 			if extMF, isExt := loadExternalPackageMod(cleanTarget); isExt {
 				if extMF.IsPackage() {
 					entryPath := filepath.Clean(extMF.EntryPath())
-					enqueueFile(entryPath, extMF)
+					enqueueFile(entryPath, extMF, nil)
 					enqueueMatchingEntryExports(entryPath, extMF, imp, enqueueTarget)
 				} else {
 					enqueueTarget(cleanTarget, extMF, wantedFromImport(imp))
