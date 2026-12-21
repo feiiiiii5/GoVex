@@ -52,7 +52,7 @@ func Doctor(projectDir string) int {
 	checks := []doctorCheck{
 		checkGoVersion,
 		checkGovexBinary,
-		checkAppGox,
+		checkEntrypoint,
 		checkGoMod,
 		checkModFile,
 		checkModLock,
@@ -129,14 +129,20 @@ func checkGovexBinary() checkResult {
 	return checkResult{status: statusOK, label: fmt.Sprintf("govex binary: %s", verStr)}
 }
 
-func checkAppGox() checkResult {
+func checkEntrypoint() checkResult {
 	builder, err := NewBuilder(".")
 	if err != nil {
 		return checkResult{status: statusFail, label: fmt.Sprintf("entrypoint: FAIL - cannot determine project dir: %v", err)}
 	}
-	path, err := builder.findRootGox()
-	if err != nil {
-		return checkResult{status: statusFail, label: fmt.Sprintf("entrypoint: FAIL - %v", err)}
+	// Let checkModFile report missing or invalid manifests independently.
+	// A valid package uses its declared entry instead of an application root.
+	mf, _ := modfile.Load(builder.ProjectDir)
+	path := mf.EntryPath()
+	if path == "" {
+		path, err = builder.findRootGox()
+		if err != nil {
+			return checkResult{status: statusFail, label: fmt.Sprintf("entrypoint: FAIL - %v", err)}
+		}
 	}
 	data, err := readFile(path)
 	if err != nil {

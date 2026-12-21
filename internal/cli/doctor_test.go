@@ -119,6 +119,40 @@ func TestDoctorFindsBuilderEntrypoints(t *testing.T) {
 	}
 }
 
+func TestDoctorExtensionEntrypoint(t *testing.T) {
+	const manifest = "pkg {\n    name -> \"widgets\"\n    entry -> \"./index.gox\"\n}\n"
+	const entry = "mod widgets\n\nexport component Widget() { return <span>Widget</span> }\n"
+	for _, tc := range []struct {
+		name, manifestFile, entry string
+		app                       bool
+		want                      int
+	}{
+		{name: "package without app", manifestFile: "_mod.gox", entry: entry},
+		{name: "alternate manifest", manifestFile: "_mods.gox", entry: entry},
+		{name: "missing package entry", manifestFile: "_mod.gox", app: true, want: 1},
+		{name: "invalid package entry", manifestFile: "_mod.gox", entry: "mod widgets\nexport component Broken() { return <span> }\n", app: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			files := map[string]string{tc.manifestFile: manifest}
+			if tc.entry != "" {
+				files["index.gox"] = tc.entry
+			}
+			if tc.app {
+				files["_app.gox"] = "mod app\n\nexport component App() { return <h1>Hello</h1> }\n"
+			}
+			for name, data := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := Doctor(dir); got != tc.want {
+				t.Fatalf("Doctor returned %d; want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDoctorAcceptsMinimalScaffold(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := InitProject(InitOptions{Dir: dir, Template: "minimal"}); err != nil {
