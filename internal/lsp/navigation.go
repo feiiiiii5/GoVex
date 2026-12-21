@@ -83,7 +83,7 @@ func (s *Server) goxSymbolHover(uri, text string, line, char int) any {
 		}
 	}
 	if mf != nil {
-		if h := importedComponentHover(mf, text, lines, line, char); h != nil {
+		if h := s.importedComponentHover(uri, mf, text, lines, line, char); h != nil {
 			return h
 		}
 	}
@@ -166,7 +166,7 @@ func (s *Server) goxComponentDefinition(uri, text string, line, char int) any {
 	}
 
 	quoted := quotedStringAt(rawLine, char)
-	for _, imp := range navigationImports(text) {
+	for _, imp := range s.navigationImports(uri, text) {
 		targetDir, err := mf.Resolve(imp.From)
 		if err != nil {
 			continue
@@ -339,7 +339,7 @@ func findLinePrefixInFile(path, needle string) int {
 	return 0
 }
 
-func importedComponentHover(mf *modfile.ModFile, text string, lines []string, line, char int) any {
+func (s *Server) importedComponentHover(uri string, mf *modfile.ModFile, text string, lines []string, line, char int) any {
 	raw := lines[line]
 	qualifier, word := qualifiedWordAt(raw, char)
 	if word == "" || quotedStringAt(raw, char) != "" {
@@ -370,7 +370,7 @@ func importedComponentHover(mf *modfile.ModFile, text string, lines []string, li
 			return nil
 		}
 	}
-	for _, imp := range navigationImports(text) {
+	for _, imp := range s.navigationImports(uri, text) {
 		if imp.IsCSS || (!tag && imp.Line != header+1) {
 			continue
 		}
@@ -470,7 +470,27 @@ func extractLeadingDocComment(source string, declLine int) string {
 	return ""
 }
 
-func navigationImports(text string) []parser.GoxImport {
+type navigationImportEntry struct {
+	text    string
+	imports []parser.GoxImport
+}
+
+func (s *Server) navigationImports(uri, text string) []parser.GoxImport {
+	if current, open := s.docs[uri]; !open || text != current {
+		return parseNavigationImports(text)
+	}
+	if cached, ok := s.navImports[uri]; ok && cached.text == text {
+		return cached.imports
+	}
+	imports := parseNavigationImports(text)
+	if s.navImports == nil {
+		s.navImports = make(map[string]navigationImportEntry)
+	}
+	s.navImports[uri] = navigationImportEntry{text: text, imports: imports}
+	return imports
+}
+
+func parseNavigationImports(text string) []parser.GoxImport {
 	if f, err := parser.Parse(text); err == nil {
 		return f.GoxImports
 	}

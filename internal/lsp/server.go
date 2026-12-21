@@ -19,7 +19,8 @@ type Server struct {
 	in              *bufio.Reader
 	out             io.Writer
 	mu              sync.Mutex
-	docs            map[string]string // URI -> latest document text
+	docs            map[string]string                // URI -> latest document text
+	navImports      map[string]navigationImportEntry // URI -> imports for an open document
 	gopls           *goplsManager
 	watchDynamicReg bool
 }
@@ -164,6 +165,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 			} `json:"textDocument"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
+			delete(s.navImports, p.TextDocument.URI)
 			s.docs[p.TextDocument.URI] = p.TextDocument.Text
 			s.syncShadow(p.TextDocument.URI, p.TextDocument.Text)
 			s.publishDiagnostics(p.TextDocument.URI, p.TextDocument.Text, true)
@@ -180,6 +182,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && len(p.ContentChanges) > 0 {
 			text := p.ContentChanges[len(p.ContentChanges)-1].Text
+			delete(s.navImports, p.TextDocument.URI)
 			s.docs[p.TextDocument.URI] = text
 			s.syncShadow(p.TextDocument.URI, text)
 			s.publishDiagnostics(p.TextDocument.URI, text, false)
@@ -203,6 +206,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		if json.Unmarshal(msg.Params, &p) == nil && p.TextDocument.URI != "" {
 			uri := p.TextDocument.URI
 			delete(s.docs, uri)
+			delete(s.navImports, uri)
 			if s.gopls != nil {
 				s.gopls.closeShadow(uriToPath(uri))
 			}
