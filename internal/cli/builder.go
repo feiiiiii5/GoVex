@@ -1290,9 +1290,6 @@ func (b *Builder) validateGoFiles() error {
 func (b *Builder) projectGoImportsSDK() bool {
 	found := false
 	_ = b.walkGoFiles(func(_ string, _ *token.FileSet, f *ast.File) error {
-		if found {
-			return nil
-		}
 		for _, imp := range f.Imports {
 			impPath, err := strconv.Unquote(imp.Path.Value)
 			if err != nil {
@@ -1300,7 +1297,7 @@ func (b *Builder) projectGoImportsSDK() bool {
 			}
 			if impPath == "govex/styles" || impPath == "github.com/newoxanamerym/GoVex" || strings.HasPrefix(impPath, "github.com/newoxanamerym/GoVex/") {
 				found = true
-				break
+				return filepath.SkipAll
 			}
 		}
 		return nil
