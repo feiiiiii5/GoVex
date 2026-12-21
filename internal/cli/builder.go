@@ -55,7 +55,7 @@ type Builder struct {
 	ClientJS         bool   // Runs components in the browser where possible
 	AllowLocalExt    bool   // Allows relative .. alias targets in _mod.gox for local extension testing
 	PreviewFile      string // Optional .gox file to preview inside a pkg { ... } extension repo
-	sources          map[string]*goxSource
+	sources          map[goxSourceKey]*goxSource
 }
 
 // BuildDir returns the Go module directory where `go build`, `go test`, and `gopls` run.
@@ -140,6 +140,17 @@ func runWorkerPool(n int, fn func(int)) {
 	wg.Wait()
 }
 
+// One source can be compiled as both a local and a namespaced package
+// during an extension preview. Each output needs its own cache entry.
+type goxSourceKey struct {
+	path      string
+	genPrefix string
+}
+
+func (t goxTask) sourceKey() goxSourceKey {
+	return goxSourceKey{path: t.path, genPrefix: t.opts.GenPrefix}
+}
+
 type goxSource struct {
 	hash   [sha256.Size]byte
 	file   *parser.File
@@ -185,7 +196,7 @@ func (t goxTask) needsRebuild(changed map[string]bool) bool {
 func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration, err error) {
 	start := time.Now()
 	var tasks []goxTask
-	current := make(map[string]*goxSource)
+	current := make(map[goxSourceKey]*goxSource)
 	files := make(map[string]*parser.File)
 	changed := make(map[string]bool)
 	markChanged := func(path string) {
@@ -197,7 +208,9 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 			return err
 		}
 		sum := sha256.Sum256(data)
-		old := b.sources[path]
+		task := goxTask{path: path, opts: opts}
+		key := task.sourceKey()
+		old := b.sources[key]
 		src := old
 		if old == nil || old.hash != sum {
 			file, err := parser.Parse(string(data))
@@ -209,23 +222,23 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 		if old == nil || old.api != src.api {
 			markChanged(path)
 		}
-		current[path], files[path] = src, src.file
-		opts.ParsedFiles = files
-		tasks = append(tasks, goxTask{path: path, opts: opts})
+		current[key], files[path] = src, src.file
+		task.opts.ParsedFiles = files
+		tasks = append(tasks, task)
 		return nil
 	})
 	if err != nil {
 		return compiled, skipped, time.Since(start), err
 	}
-	for path := range b.sources {
-		if current[path] == nil {
-			markChanged(path)
+	for key := range b.sources {
+		if current[key] == nil {
+			markChanged(key.path)
 		}
 	}
 	outputs := make(map[string]bool)
 	pending := tasks[:0]
 	for _, t := range tasks {
-		src := current[t.path]
+		src := current[t.sourceKey()]
 		if src.output != "" && !t.needsRebuild(changed) {
 			if _, err := os.Stat(src.output); err == nil {
 				outputs[src.output] = true
@@ -253,7 +266,7 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 			results[i].err = err
 			return
 		}
-		src := current[t.path]
+		src := current[t.sourceKey()]
 		src.output = output
 		t.opts.SourceFile = t.path
 		for _, w := range vex.Lint(src.file, t.opts) {
@@ -268,7 +281,7 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 		if res.err != nil {
 			return compiled, skipped, time.Since(start), res.err
 		}
-		outputs[current[tasks[i].path].output] = true
+		outputs[current[tasks[i].sourceKey()].output] = true
 		compiled++
 	}
 	if prune {
@@ -884,9 +897,9 @@ func (b *Builder) remapGoBuildErrors(rawOut, buildDir string) string {
 		return rawOut
 	}
 	genToGox := make(map[string]string, len(b.sources))
-	for goxPath, src := range b.sources {
+	for key, src := range b.sources {
 		if src != nil && src.output != "" {
-			genToGox[filepath.Clean(src.output)] = goxPath
+			genToGox[filepath.Clean(src.output)] = key.path
 		}
 	}
 	if len(genToGox) == 0 {

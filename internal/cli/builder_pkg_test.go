@@ -894,3 +894,58 @@ func TestPreviewModeExtensionPackage(t *testing.T) {
 		t.Fatalf("expected at least 2 checked files, got %d", checked)
 	}
 }
+
+func TestPreviewBuildKeepsAllReexportedFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"_mod.gox":         "pkg {\n name -> \"widgets\"\n entry -> \"./index.gox\"\n}\nmap {\n ui -> \"./ui/\"\n}\n",
+		"index.gox":        "mod widgets\nfrom \"ui\" export { Widget, Badge }\n",
+		"ui/Widget.gox":    "mod ui\nexport component Widget() { return <span>Widget</span> }\n",
+		"ui/Badge.gox":     "mod ui\nexport component Badge() { return <span>Badge</span> }\n",
+		"ui/Note.gox":      "mod ui\nexport component Note() { return <span>Note</span> }\n",
+		"examples/App.gox": "mod playground\nfrom \"widgets\" use { Widget, Badge }\nfrom \"ui\" use { Note }\nexport component App() { return <main><Widget /><Badge /><Note /></main> }\n",
+	}
+	for rel, contents := range files {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builder, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builder.PreviewFile = "examples/App.gox"
+	first, err := builder.Build(os.DevNull, true)
+	if err != nil {
+		t.Fatalf("initial preview build: %v", err)
+	}
+	for _, name := range []string{"widget_gox.go", "badge_gox.go"} {
+		if _, err := os.Stat(filepath.Join(builder.GenDir, "ui", name)); err != nil {
+			t.Errorf("missing local output for %s: %v", name, err)
+		}
+		matches, err := filepath.Glob(filepath.Join(builder.GenDir, "__pkg__", "*", "ui", name))
+		if err != nil || len(matches) != 1 {
+			t.Errorf("expected one extension output for %s, got %v (%v)", name, matches, err)
+		}
+	}
+	second, err := builder.Build(os.DevNull, true)
+	if err != nil {
+		t.Fatalf("unchanged preview rebuild: %v", err)
+	}
+	if second.GoxCompiled != 0 || second.GoxSkipped != first.GoxCompiled {
+		t.Fatalf("unchanged preview should reuse all %d outputs, got %+v", first.GoxCompiled, second)
+	}
+
+	changed := strings.Replace(files["ui/Widget.gox"], ">Widget<", ">Updated<", 1)
+	if err := os.WriteFile(filepath.Join(dir, "ui", "Widget.gox"), []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	third, err := builder.Build(os.DevNull, true)
+	if err != nil || third.GoxCompiled != 2 || third.GoxSkipped != first.GoxCompiled-2 {
+		t.Fatalf("editing one dual-role source should rebuild just its two outputs, got %+v, %v", third, err)
+	}
+}
