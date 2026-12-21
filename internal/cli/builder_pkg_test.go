@@ -790,3 +790,60 @@ replace example.com/leaked2 => ./nope
 		}
 	}
 }
+
+func TestCheckExtensionPackage(t *testing.T) {
+	const manifest = "pkg {\n    name -> \"widgets\"\n    entry -> \"./index.gox\"\n}\nmap {\n    ui -> \"./ui/\"\n}\n"
+	const entry = "mod widgets\n\nfrom \"ui\" export { Widget }\n"
+	const widget = "mod ui\n\nexport component Widget() {\n    return <span>Widget</span>\n}\n"
+	for _, tc := range []struct {
+		name, entry, widget, wantError string
+	}{
+		{name: "valid re-export", entry: entry, widget: widget},
+		{name: "missing package entry", widget: widget, wantError: "pkg entry file not found"},
+		{name: "missing re-export", entry: "mod widgets\n\nfrom \"ui\" export { Missing }\n", widget: widget, wantError: "Missing"},
+		{name: "broken internal module", entry: entry, widget: widget + "\ncomponent Broken() { return <span> }\n", wantError: "Widget.gox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "ui"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for file, data := range map[string]string{"_mod.gox": manifest, "index.gox": tc.entry, "ui/Widget.gox": tc.widget} {
+				if data == "" {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			builder, err := NewBuilder(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked, err := builder.Check()
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("Check() = %d, %v; want error containing %q", checked, err, tc.wantError)
+				}
+				return
+			}
+			if err != nil || checked != 2 {
+				t.Fatalf("Check() = %d, %v; want 2 checked files and no error", checked, err)
+			}
+		})
+	}
+}
+
+func TestCheckAppStillRequiresEntrypoint(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Widget.gox"), []byte("mod ui\n\nexport component Widget() { return <span>Widget</span> }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	builder, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := builder.Check(); err == nil || !strings.Contains(err.Error(), "no entrypoint found") {
+		t.Fatalf("Check() error = %v; want missing app entrypoint", err)
+	}
+}

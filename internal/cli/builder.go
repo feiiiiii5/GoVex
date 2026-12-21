@@ -316,10 +316,15 @@ func (b *Builder) Check() (int, error) {
 		return 0, err
 	}
 	var tasks []goxTask
+	var hasPackageEntry bool
 	walkErr := b.walkGox(func(path string, opts vex.Options) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
+		}
+		// An imported package's entry cannot stand in for the root project's entrypoint.
+		if mf := opts.ModFile; mf.IsPackage() && mf.RootDir == b.ProjectDir && path == mf.EntryPath() {
+			hasPackageEntry = true
 		}
 		tasks = append(tasks, goxTask{path: path, opts: opts, data: data})
 		return nil
@@ -368,7 +373,7 @@ func (b *Builder) Check() (int, error) {
 	if len(fileErrors) > 0 {
 		return checked, errors.Join(append(fileErrors, walkErr)...)
 	}
-	if walkErr == nil && !b.HasCustomMain {
+	if walkErr == nil && !b.HasCustomMain && !hasPackageEntry {
 		_, walkErr = b.loadEntrypoint()
 	}
 	return checked, walkErr
