@@ -226,21 +226,20 @@ func typecheckGoInProject(filePath, goxText string) diag.List {
 	if err != nil {
 		return nil
 	}
-	if _, _, _, err := b.CompileGox(); err != nil {
-		return nil
-	}
-
-	buildDir := b.ProjectDir
 	if !b.HasCustomMain {
-		// Ensure .gox/go.mod and .gox/main.go exist by running a dry build check
+		// Build compiles the GoX sources before generating the main and running go build.
 		if _, err := b.Build(os.DevNull, true); err != nil {
 			return parseGoCompilerErrors(err.Error(), filePath, goxText, b.GenDir, projDir)
 		}
 		return nil
 	}
 
+	// A custom main invokes go build directly, so compile its GoX sources here.
+	if _, _, _, err := b.CompileGox(); err != nil {
+		return nil
+	}
 	cmd := exec.Command("go", "build", "-o", os.DevNull, ".")
-	cmd.Dir = buildDir
+	cmd.Dir = b.ProjectDir
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
