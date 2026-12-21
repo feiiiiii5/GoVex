@@ -623,3 +623,51 @@ func TestScrollMarginFilterAndTextDecorationColor(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeOverlappingSelectorStylesRemainIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap func(map[string]*Style) Style
+		read func(Style) map[string]*Style
+	}{
+		{name: "rules", wrap: func(m map[string]*Style) Style { return Style{Rules: m} }, read: func(s Style) map[string]*Style { return s.Rules }},
+		{name: "container queries", wrap: func(m map[string]*Style) Style { return Style{Container: m} }, read: func(s Style) map[string]*Style { return s.Container }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := map[string]*Style{
+				"shared": {Color: "red", Hover: &Style{Bg: "white"}, Extra: map[string]string{"border-color": "black"}},
+				"base":   {Padding: "4px"},
+				"nil":    {Height: "10px"},
+			}
+			override := map[string]*Style{
+				"shared":   {Color: "blue", Hover: &Style{Padding: "8px"}},
+				"override": {Width: "20px"},
+				"nil":      nil,
+				"nil-only": nil,
+			}
+
+			got := tc.read(tc.wrap(base).Merge(tc.wrap(override)))
+			shared := got["shared"]
+			if len(got) != 5 || shared.Color != "blue" || shared.Hover.Bg != "white" ||
+				shared.Hover.Padding != "8px" || got["base"].Padding != "4px" ||
+				got["override"].Width != "20px" || got["nil"].Height != "10px" {
+				t.Fatalf("unexpected merge: %#v", got)
+			}
+			if v, ok := got["nil-only"]; !ok || v != nil {
+				t.Fatalf("override-only nil entry = (%v, %t); want (nil, true)", v, ok)
+			}
+
+			shared.Hover.Bg = "gray"
+			shared.Hover.Padding = "0"
+			shared.Extra["border-color"] = "green"
+			got["base"].Padding = "0"
+			got["override"].Width = "0"
+			got["nil"].Height = "0"
+			if base["shared"].Hover.Bg != "white" || base["shared"].Extra["border-color"] != "black" ||
+				override["shared"].Hover.Padding != "8px" || base["base"].Padding != "4px" ||
+				override["override"].Width != "20px" || base["nil"].Height != "10px" {
+				t.Fatal("mutating the result also mutated a merge input")
+			}
+		})
+	}
+}

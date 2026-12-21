@@ -101,6 +101,20 @@ func BenchmarkStyleCompileClass(b *testing.B) {
 		}
 	})
 
+	overlapping := Style{Rules: map[string]*Style{
+		" > h2": {Color: "var(--accent)"},
+		" > p":  {FontSize: "16px"},
+		" a":    {FontWeight: "600"},
+	}}
+	b.Run("overlapping_rules_cached", func(b *testing.B) {
+		_, _ = richRules.Merge(overlapping).CompileClass()
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			benchmarkCompiledClass, benchmarkCompiledCSS = richRules.Merge(overlapping).CompileClass()
+		}
+	})
+
 	b.Run("inline_css", func(b *testing.B) {
 		plain := Style{Display: "flex", AlignItems: "center", Gap: "8px", Padding: "12px 16px", Color: "#111"}
 		b.ReportAllocs()

@@ -132,22 +132,27 @@ func (s Style) Merge(override Style) Style {
 	if len(baseFrames) > 0 || len(overrideFrames) > 0 {
 		out.Keyframes = mergeKeyframes(baseFrames, overrideFrames)
 	}
+	// Merge overlapping selectors directly; cloning them first would discard a copy.
 	if len(s.Rules) > 0 || len(override.Rules) > 0 {
 		out.Rules = make(map[string]*Style, len(s.Rules)+len(override.Rules))
 		for k, v := range s.Rules {
-			out.Rules[k] = mergeStylePtr(v, nil)
+			out.Rules[k] = mergeStylePtr(v, override.Rules[k])
 		}
 		for k, v := range override.Rules {
-			out.Rules[k] = mergeStylePtr(out.Rules[k], v)
+			if _, exists := s.Rules[k]; !exists {
+				out.Rules[k] = mergeStylePtr(nil, v)
+			}
 		}
 	}
 	if len(s.Container) > 0 || len(override.Container) > 0 {
 		out.Container = make(map[string]*Style, len(s.Container)+len(override.Container))
 		for k, v := range s.Container {
-			out.Container[k] = mergeStylePtr(v, nil)
+			out.Container[k] = mergeStylePtr(v, override.Container[k])
 		}
 		for k, v := range override.Container {
-			out.Container[k] = mergeStylePtr(out.Container[k], v)
+			if _, exists := s.Container[k]; !exists {
+				out.Container[k] = mergeStylePtr(nil, v)
+			}
 		}
 	}
 	if len(s.Extra) > 0 || len(override.Extra) > 0 {
