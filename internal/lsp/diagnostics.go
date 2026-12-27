@@ -1,12 +1,14 @@
 package lsp
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/govex-go/govex/internal/diag"
 	"github.com/govex-go/govex/internal/modfile"
@@ -14,12 +16,7 @@ import (
 	"github.com/govex-go/govex/internal/vex"
 )
 
-func (s *Server) publishDiagnostics(uri, text string, runGoCheck bool) {
-	filePath := uriToPath(uri)
-	diags := ValidateDocument(filePath, text)
-	if !diags.HasErrors() && runGoCheck && filePath != "" && !modfile.IsModFile(filepath.Base(filePath)) {
-		diags = append(diags, s.gopls.typecheckGoInProject(filePath, text)...)
-	}
+func (s *Server) sendDiagnostics(uri, text string, diags diag.List) {
 	diags = diag.FilterIgnored(diags, text)
 	lspDiags := make([]lspDiagnostic, 0, len(diags))
 	for _, d := range diags {
@@ -136,8 +133,18 @@ func extractLineFromErr(msg string) int {
 // typecheckGoInProject compiles the project's .gox workspace and maps any Go compiler type errors
 // back to the corresponding line in the open .gox file.
 func (m *goplsManager) typecheckGoInProject(filePath, goxText string) diag.List {
+	return m.typecheckGoInProjectContext(context.Background(), filePath, goxText)
+}
+
+func (m *goplsManager) typecheckGoInProjectContext(ctx context.Context, filePath, goxText string) diag.List {
 	projDir := findProjectRoot(filepath.Dir(filePath))
 	if projDir == "" {
+		return nil
+	}
+	lock := m.projectBuildLock(projDir)
+	lock.Lock()
+	defer lock.Unlock()
+	if ctx.Err() != nil {
 		return nil
 	}
 	b, err := m.newBuilder(projDir)
@@ -146,7 +153,7 @@ func (m *goplsManager) typecheckGoInProject(filePath, goxText string) diag.List 
 	}
 	if !b.HasCustomMain {
 		// Build compiles the GoX sources before generating the main and running go build.
-		if _, err := b.Build(os.DevNull, true); err != nil {
+		if _, err := b.BuildContext(ctx, os.DevNull, true); err != nil {
 			return parseGoCompilerErrors(err.Error(), filePath, goxText, b.GenDir, projDir)
 		}
 		return nil
@@ -156,7 +163,10 @@ func (m *goplsManager) typecheckGoInProject(filePath, goxText string) diag.List 
 	if _, _, _, err := b.CompileGox(); err != nil {
 		return nil
 	}
-	cmd := exec.Command("go", "build", "-o", os.DevNull, ".")
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", os.DevNull, ".")
+	if ctx.Done() != nil {
+		cmd.WaitDelay = time.Second
+	}
 	cmd.Dir = b.ProjectDir
 	out, err := cmd.CombinedOutput()
 	if err == nil {

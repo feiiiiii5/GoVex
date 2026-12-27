@@ -40,6 +40,7 @@ func TestOlderLSPPreservesNewerSDKAndWarnsOnce(t *testing.T) {
 	s := NewServer(strings.NewReader(""), &out)
 	// Exercise the diagnostic build and gopls setup, even without gopls installed.
 	s.publishDiagnostics(pathToFileURI(app), src, true)
+	s.diagnosticQueue.wg.Wait()
 	t.Setenv("PATH", t.TempDir())
 	_, _ = s.gopls.ClientFor(app)
 	if got, err := os.ReadFile(stamp); err != nil || !bytes.Equal(got, before) {

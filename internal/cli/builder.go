@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -550,7 +551,15 @@ func (b *Builder) walkGox(visit func(string, vex.Options) error) error {
 }
 
 func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
+	return b.BuildContext(context.Background(), outputBin, devMode)
+}
+
+// BuildContext allows callers such as the LSP to cancel the diagnostic Go build.
+func (b *Builder) BuildContext(ctx context.Context, outputBin string, devMode bool) (BuildStats, error) {
 	var stats BuildStats
+	if err := ctx.Err(); err != nil {
+		return stats, err
+	}
 	if err := b.validateGoFiles(); err != nil {
 		return stats, err
 	}
@@ -600,7 +609,10 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 	args = append(args, "-o", outputBin, ".")
 
 	goStart := time.Now()
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(ctx, "go", args...)
+	if ctx.Done() != nil {
+		cmd.WaitDelay = time.Second
+	}
 	cmd.Dir = buildDir
 	if !b.HasCustomMain {
 		cmd.Env = append(os.Environ(), "GOWORK=off")

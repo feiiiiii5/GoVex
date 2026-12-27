@@ -68,15 +68,21 @@ func pathToFileURI(p string) string {
 }
 
 type goplsManager struct {
-	mu         sync.Mutex
-	clients    map[string]*goplsClient
-	onNewerSDK func(string)
+	mu            sync.Mutex
+	clients       map[string]*goplsClient
+	onNewerSDK    func(string)
+	projectBuilds sync.Map // project directory -> *sync.Mutex
 }
 
 func newGoplsManager() *goplsManager {
 	return &goplsManager{
 		clients: make(map[string]*goplsClient),
 	}
+}
+
+func (m *goplsManager) projectBuildLock(dir string) *sync.Mutex {
+	lock, _ := m.projectBuilds.LoadOrStore(dir, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 func (m *goplsManager) newBuilder(dir string) (*cli.Builder, error) {
@@ -101,6 +107,13 @@ func (m *goplsManager) ClientFor(goxFilePath string) (*goplsClient, error) {
 		return c, nil
 	}
 
+	lock := m.projectBuildLock(projDir)
+	if !lock.TryLock() {
+		// Do not block the JSON-RPC loop on a diagnostic build. Existing
+		// clients do not need to modify the build workspace. Retry on the next request.
+		return nil, errors.New("GoVex diagnostic build in progress")
+	}
+	defer lock.Unlock()
 	b, err := m.newBuilder(projDir)
 	if err != nil {
 		return nil, err
