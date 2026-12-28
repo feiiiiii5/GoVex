@@ -59,6 +59,11 @@ type dirIndexStamp struct {
 	mtime int64
 	size  int64
 	mode  os.FileMode
+	info  os.FileInfo
+}
+
+func (s dirIndexStamp) matches(other dirIndexStamp) bool {
+	return s.mtime == other.mtime && s.size == other.size && s.mode == other.mode && os.SameFile(s.info, other.info)
 }
 
 type dirIndexEntry struct {
@@ -92,7 +97,7 @@ func getDirIndex(dir string) *dirIndexEntry {
 		if infoErr != nil || info.IsDir() {
 			continue
 		}
-		stamps[e.Name()] = dirIndexStamp{info.ModTime().UnixNano(), info.Size(), info.Mode()}
+		stamps[e.Name()] = dirIndexStamp{info.ModTime().UnixNano(), info.Size(), info.Mode(), info}
 		names = append(names, e.Name())
 	}
 
@@ -100,7 +105,7 @@ func getDirIndex(dir string) *dirIndexEntry {
 	if cached, ok := dirIndexCache[cleanDir]; ok && len(cached.stamps) == len(stamps) {
 		same := true
 		for k, v := range stamps {
-			if cv, exists := cached.stamps[k]; !exists || cv != v {
+			if cv, exists := cached.stamps[k]; !exists || !cv.matches(v) {
 				same = false
 				break
 			}
@@ -118,6 +123,12 @@ func getDirIndex(dir string) *dirIndexEntry {
 	seenModules := make(map[string]bool)
 	cacheable := true
 	for _, name := range names {
+		// Resolve file identity before caching; Windows may obtain it lazily
+		// from the path, which an atomic replacement can later change.
+		info := stamps[name].info
+		if !os.SameFile(info, info) {
+			cacheable = false
+		}
 		fullPath := filepath.Join(cleanDir, name)
 		data, err := os.ReadFile(fullPath)
 		if err != nil {

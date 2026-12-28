@@ -147,3 +147,44 @@ func BenchmarkModuleCompletionWarmDirectory(b *testing.B) {
 		}
 	}
 }
+
+func TestModuleCompletionAtomicReplacementWithSameStamp(t *testing.T) {
+	dir, complete := moduleCompletionProject(t)
+	name := filepath.Join(dir, "module.gox")
+	writeModuleFixture(t, dir, "module.gox", "mod alpha\nexport component Card() { return <div /> }\n")
+	file, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := file.Stat()
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := complete(); len(items) != 2 || items[0].Label != "alpha" {
+		t.Fatalf("expected initial module, got %+v", items)
+	}
+	replacement := filepath.Join(dir, "replacement.tmp")
+	writeModuleFixture(t, dir, "replacement.tmp", "mod omega\nexport component Card() { return <div /> }\n")
+	if err := os.Chmod(replacement, before.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, name); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) || before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("replacement did not reproduce the same-stamp different-file fixture: before %v, after %v", before, after)
+	}
+	if items := complete(); len(items) != 2 || items[0].Label != "omega" {
+		t.Fatalf("expected atomically replaced module, got %+v", items)
+	}
+}
