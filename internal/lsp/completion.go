@@ -78,8 +78,8 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 				}
 				return cssItems
 			}
-			items := modulesInDir(targetDir)
-			if exports := exportedComponentsInDir(targetDir); len(exports) > 0 {
+			items, hasExports := moduleChoicesInDir(targetDir)
+			if hasExports {
 				items = append(items, completionItem{
 					Label:            "{ ... }",
 					Kind:             15,
